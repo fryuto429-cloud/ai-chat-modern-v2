@@ -2,22 +2,43 @@
 
 import { useState, useRef, useEffect } from "react";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { createClient } from "@supabase/supabase-js"; // Supabaseを使うための道具
 import { Send, Bot, User, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
+// ★Supabaseの準備（ここが新しい！）
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
+
 export default function Home() {
-  const [messages, setMessages] = useState<{ role: string; text: string }[]>([
-    { role: "model", text: "こんにちは！私は最新のAIアシスタントです。何かお手伝いしましょうか？" },
-  ]);
+  const [messages, setMessages] = useState<{ role: string; text: string }[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-
-  // 自動スクロール用の参照
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // メッセージが増えたら自動で一番下までスクロール
+  // ★画面が開いたときに、過去の会話をSupabaseから持ってくる！
+  useEffect(() => {
+    const fetchHistory = async () => {
+      const { data, error } = await supabase
+        .from("messages") // messagesテーブルから
+        .select("*")      // 全部取ってくる
+        .order("created_at", { ascending: true }); // 古い順に並べる
+
+      if (error) {
+        console.error("読み込みエラー:", error);
+      } else if (data) {
+        // 取得したデータを画面用の形式に変換してセット
+        setMessages(data.map((msg) => ({ role: msg.role, text: msg.text })));
+      }
+    };
+
+    fetchHistory();
+  }, []);
+
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
@@ -28,38 +49,41 @@ export default function Home() {
   const sendMessage = async () => {
     if (!input.trim()) return;
 
-    // 1. ユーザーのメッセージを画面に追加
     const userMessage = input;
-    setMessages((prev) => [...prev, { role: "user", text: userMessage }]);
     setInput("");
     setIsLoading(true);
 
-    try {
-      // 2. APIキーの準備
-      const genAI = new GoogleGenerativeAI(process.env.NEXT_PUBLIC_GEMINI_API_KEY || "");
-      
-      // ★モデル設定（ここ重要！昨日動いた安定版を使います）
-      // models/ をつけて、昨日成功した名前を指定します
-const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
+    // 1. ユーザーのメッセージを画面に表示
+    setMessages((prev) => [...prev, { role: "user", text: userMessage }]);
 
-      // 3. AIに送信
+    try {
+      // ★Supabaseに保存（ユーザーのメッセージ）
+      await supabase.from("messages").insert({ role: "user", text: userMessage });
+
+      // 2. AIに送信
+      const genAI = new GoogleGenerativeAI(process.env.NEXT_PUBLIC_GEMINI_API_KEY || "");
+      const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
+      
       const result = await model.generateContent(userMessage);
       const response = result.response.text();
 
-      // 4. AIの返事を画面に追加
+      // 3. AIの返事を画面に表示
       setMessages((prev) => [...prev, { role: "model", text: response }]);
+
+      // ★Supabaseに保存（AIのメッセージ）
+      await supabase.from("messages").insert({ role: "model", text: response });
+
     } catch (error) {
       console.error("Error:", error);
       setMessages((prev) => [
         ...prev,
-        { role: "model", text: "すみません、エラーが発生しました。もう一度試してみてください。" },
+        { role: "model", text: "すみません、エラーが発生しました。" },
       ]);
     } finally {
       setIsLoading(false);
     }
   };
 
-  // エンターキーで送信できるようにする
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -69,19 +93,20 @@ const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
 
   return (
     <div className="flex min-h-screen bg-gray-950 items-center justify-center p-4">
-      {/* チャット全体のカード */}
       <Card className="w-full max-w-2xl h-[80vh] flex flex-col shadow-2xl border-gray-800 bg-gray-900 text-white">
-        
-        {/* ヘッダー部分 */}
         <CardHeader className="border-b border-gray-800 flex flex-row items-center gap-3">
           <div className="p-2 bg-blue-600 rounded-lg">
             <Sparkles className="w-6 h-6 text-white" />
           </div>
-          <CardTitle className="text-xl font-bold">AI Chat Pro</CardTitle>
+          <CardTitle className="text-xl font-bold">AI Chat Pro (Database版)</CardTitle>
         </CardHeader>
 
-        {/* メッセージ表示エリア（スクロール可能） */}
         <CardContent className="flex-1 overflow-y-auto p-4 space-y-4">
+          {messages.length === 0 && !isLoading && (
+            <div className="text-center text-gray-500 mt-10">
+              まだ会話はありません。話しかけてみましょう！
+            </div>
+          )}
           {messages.map((msg, index) => (
             <div
               key={index}
@@ -89,7 +114,6 @@ const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
                 msg.role === "user" ? "flex-row-reverse" : "flex-row"
               }`}
             >
-              {/* アイコン */}
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
                   msg.role === "user" ? "bg-white text-black" : "bg-blue-600 text-white"
@@ -97,8 +121,6 @@ const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
               >
                 {msg.role === "user" ? <User size={18} /> : <Bot size={18} />}
               </div>
-
-              {/* フキダシ */}
               <div
                 className={`p-3 rounded-2xl max-w-[80%] leading-relaxed ${
                   msg.role === "user"
@@ -110,7 +132,6 @@ const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
               </div>
             </div>
           ))}
-          {/* ローディング中の表示 */}
           {isLoading && (
             <div className="flex items-start gap-3">
               <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center">
@@ -124,7 +145,6 @@ const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
           <div ref={messagesEndRef} />
         </CardContent>
 
-        {/* 入力エリア（フッター） */}
         <CardFooter className="p-4 border-t border-gray-800 bg-gray-900">
           <div className="flex w-full items-center gap-2">
             <Input
