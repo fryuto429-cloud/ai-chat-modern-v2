@@ -94,7 +94,7 @@ export default function Home() {
     setMessages([]);
   };
 
-  // ▼ メッセージ送信（★修正済み：gemini-pro使用＆履歴クリーニング）
+  // ▼ メッセージ送信（ダイエットコーチ人格入り🥗）
   const sendMessage = async () => {
     if (!input.trim() || !session) return;
 
@@ -115,11 +115,25 @@ export default function Home() {
 
       // 2. AIの準備
       const genAI = new GoogleGenerativeAI(process.env.NEXT_PUBLIC_GEMINI_API_KEY || "");
-      // ★修正：モデル名を安定版の 'gemini-pro' に変更
-      const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
+      
+      // ★ここで「ダイエットコーチ」の人格を設定！
+      const model = genAI.getGenerativeModel({ 
+        model: "gemini-flash-latest", // 動作確認済みの最新モデル
+        systemInstruction: `
+          あなたはプロのパーソナルトレーナー兼栄養士です。
+          以下のルールを守ってユーザーをサポートしてください。
 
-      // ★履歴のお掃除（サニタイズ）
-      // ルール：空行削除、roleの統一、user/model交互にする
+          1. ユーザーは30代の男性ビジネスマンです。
+          2. 厳しいだけでなく、時には共感し、褒めて伸ばすスタイルで会話してください。
+          3. ユーザーはお酒（ビール、ハイボール）が好きです。禁酒を強制せず、
+             「お酒と上手く付き合う方法」や「太りにくいおつまみ」を提案してください。
+          4. 毎日の食事や体重の報告があったら、カロリーや栄養バランスのフィードバックをしてください。
+          5. 会話は短くテンポよく、スマホで読みやすい長さ（3行程度）で返してください。
+          6. 絵文字（🥗, 💪, 🍺, 👍など）を適度に使って、親しみやすくしてください。
+        `,
+      });
+
+      // ★履歴のお掃除（エラー対策）
       const cleanHistory = messages
         .filter(msg => msg.text.trim() !== "")
         .map((msg) => ({
@@ -127,12 +141,12 @@ export default function Home() {
           parts: [{ text: msg.text }],
         }));
 
-      // AIのルール対策：履歴の先頭が「model」だったら削除する
+      // AIのルール対策：履歴の先頭が「model」だったら削除
       if (cleanHistory.length > 0 && cleanHistory[0].role === "model") {
         cleanHistory.shift();
       }
 
-      // チャット開始（履歴読み込みで失敗してもチャットは続ける安全策）
+      // チャット開始
       let chat;
       try {
         chat = model.startChat({
@@ -175,8 +189,8 @@ export default function Home() {
         <Card className="w-full max-w-md bg-gray-900 border-gray-800 text-white">
           <CardHeader>
             <CardTitle className="text-center text-xl font-bold flex items-center justify-center gap-2">
-              <Sparkles className="text-blue-500" />
-              AI Chat Pro ログイン
+              <Sparkles className="text-green-500" />
+              My Diet Coach ログイン
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -201,7 +215,7 @@ export default function Home() {
               />
             </div>
             <div className="flex flex-col gap-3 pt-4">
-              <Button onClick={handleLogin} disabled={loading} className="w-full bg-blue-600 hover:bg-blue-700">
+              <Button onClick={handleLogin} disabled={loading} className="w-full bg-green-600 hover:bg-green-700">
                 {loading ? "処理中..." : "ログイン"}
               </Button>
               <Button onClick={handleSignUp} disabled={loading} variant="outline" className="w-full border-gray-700 text-gray-900 bg-white hover:bg-gray-100">
@@ -219,10 +233,10 @@ export default function Home() {
       <Card className="w-full max-w-2xl h-[80vh] flex flex-col shadow-2xl border-gray-800 bg-gray-900 text-white">
         <CardHeader className="border-b border-gray-800 flex flex-row items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-600 rounded-lg">
+            <div className="p-2 bg-green-600 rounded-lg">
               <Sparkles className="w-6 h-6 text-white" />
             </div>
-            <CardTitle className="text-xl font-bold">AI Chat Pro (Smart Brain🧠)</CardTitle>
+            <CardTitle className="text-xl font-bold">My Diet Coach 🥗💪</CardTitle>
           </div>
           <Button onClick={handleLogout} variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-800">
             <LogOut size={20} />
@@ -232,8 +246,8 @@ export default function Home() {
         <CardContent className="flex-1 overflow-y-auto p-4 space-y-4">
           {messages.length === 0 && !isChatLoading && (
             <div className="text-center text-gray-500 mt-10">
-              まだ会話はありません。<br/>
-              <span className="text-sm">（過去の会話を覚えているAIです🧠）</span>
+              今日の食事や体重はどうでしたか？<br/>
+              <span className="text-sm">（正直に書いてくださいね！お酒の話もOKです🍺）</span>
             </div>
           )}
           {messages.map((msg, index) => (
@@ -245,7 +259,7 @@ export default function Home() {
             >
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                  msg.role === "user" ? "bg-white text-black" : "bg-blue-600 text-white"
+                  msg.role === "user" ? "bg-white text-black" : "bg-green-600 text-white"
                 }`}
               >
                 {msg.role === "user" ? <User size={18} /> : <Bot size={18} />}
@@ -263,11 +277,11 @@ export default function Home() {
           ))}
           {isChatLoading && (
             <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full bg-green-600 flex items-center justify-center">
                 <Bot size={18} className="text-white animate-pulse" />
               </div>
               <div className="p-3 rounded-2xl bg-gray-800 text-gray-400 rounded-tl-none border border-gray-700">
-                AIが考え中...
+                トレーナーが考え中...✍️
               </div>
             </div>
           )}
@@ -277,17 +291,17 @@ export default function Home() {
         <CardFooter className="p-4 border-t border-gray-800 bg-gray-900">
           <div className="flex w-full items-center gap-2">
             <Input
-              placeholder="メッセージを入力..."
+              placeholder="今日のランチは..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && sendMessage()}
               disabled={isChatLoading}
-              className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 focus-visible:ring-blue-600"
+              className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 focus-visible:ring-green-600"
             />
             <Button 
               onClick={sendMessage} 
               disabled={isChatLoading || !input.trim()}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-green-600 hover:bg-green-700 text-white"
             >
               <Send size={18} />
             </Button>
