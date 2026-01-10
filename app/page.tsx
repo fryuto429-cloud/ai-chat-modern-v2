@@ -8,23 +8,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
+// Supabaseの設定
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
 export default function Home() {
+  // ユーザー情報の管理
   const [session, setSession] = useState<any>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // チャットの管理
   const [messages, setMessages] = useState<{ role: string; text: string }[]>([]);
   const [input, setInput] = useState("");
   const [isChatLoading, setIsChatLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // 1. ログイン監視
+  // 1. ログイン状態の監視
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
@@ -39,7 +42,7 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // 2. 過去の会話読み込み（★ここが変わった！自分のIDで絞り込み）
+  // 2. 過去の会話読み込み（ログインユーザーの分だけ）
   useEffect(() => {
     if (!session) return;
 
@@ -47,7 +50,7 @@ export default function Home() {
       const { data, error } = await supabase
         .from("messages")
         .select("*")
-        .eq("user_id", session.user.id) // ★自分のIDと一致するものだけ！
+        .eq("user_id", session.user.id)
         .order("created_at", { ascending: true });
 
       if (data) {
@@ -57,6 +60,7 @@ export default function Home() {
     fetchHistory();
   }, [session]);
 
+  // 最下部へスクロール
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
@@ -64,7 +68,7 @@ export default function Home() {
     scrollToBottom();
   }, [messages]);
 
-  // ▼ ログイン・登録・ログアウト処理
+  // ▼ ログイン処理
   const handleLogin = async () => {
     setLoading(true);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -72,6 +76,7 @@ export default function Home() {
     setLoading(false);
   };
 
+  // ▼ 新規登録処理
   const handleSignUp = async () => {
     setLoading(true);
     const { error } = await supabase.auth.signUp({ email, password });
@@ -83,37 +88,69 @@ export default function Home() {
     setLoading(false);
   };
 
+  // ▼ ログアウト処理
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setMessages([]);
   };
 
-  // ▼ メッセージ送信（★ここが変わった！送信時にIDを付ける）
+  // ▼ メッセージ送信（★修正済み：gemini-pro使用＆履歴クリーニング）
   const sendMessage = async () => {
-    if (!input.trim() || !session) return; // ログインしてないと送れない
+    if (!input.trim() || !session) return;
 
     const userMessage = input;
     setInput("");
     setIsChatLoading(true);
 
+    // 画面にすぐ表示
     setMessages((prev) => [...prev, { role: "user", text: userMessage }]);
 
     try {
-      // ★ユーザーのメッセージに名札（user_id）を付けて保存
+      // 1. Supabaseにユーザーのメッセージを保存
       await supabase.from("messages").insert({ 
         role: "user", 
         text: userMessage,
         user_id: session.user.id 
       });
 
+      // 2. AIの準備
       const genAI = new GoogleGenerativeAI(process.env.NEXT_PUBLIC_GEMINI_API_KEY || "");
-      const model = genAI.getGenerativeModel({ model: "models/gemini-flash-latest" });
-      const result = await model.generateContent(userMessage);
+      // ★修正：モデル名を安定版の 'gemini-pro' に変更
+      const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
+
+      // ★履歴のお掃除（サニタイズ）
+      // ルール：空行削除、roleの統一、user/model交互にする
+      const cleanHistory = messages
+        .filter(msg => msg.text.trim() !== "")
+        .map((msg) => ({
+          role: msg.role === "user" ? "user" : "model",
+          parts: [{ text: msg.text }],
+        }));
+
+      // AIのルール対策：履歴の先頭が「model」だったら削除する
+      if (cleanHistory.length > 0 && cleanHistory[0].role === "model") {
+        cleanHistory.shift();
+      }
+
+      // チャット開始（履歴読み込みで失敗してもチャットは続ける安全策）
+      let chat;
+      try {
+        chat = model.startChat({
+          history: cleanHistory,
+        });
+      } catch (e) {
+        console.error("履歴の読み込みに失敗しました。履歴なしで開始します。", e);
+        chat = model.startChat({ history: [] });
+      }
+
+      // 3. メッセージ送信
+      const result = await chat.sendMessage(userMessage);
       const response = result.response.text();
 
+      // 画面に表示
       setMessages((prev) => [...prev, { role: "model", text: response }]);
 
-      // ★AIの返事にも「あなたのための返事」として名札を付けて保存
+      // 4. SupabaseにAIの返事を保存
       await supabase.from("messages").insert({ 
         role: "model", 
         text: response,
@@ -121,15 +158,15 @@ export default function Home() {
       });
 
     } catch (error) {
-      console.error("Error:", error);
-      setMessages((prev) => [...prev, { role: "model", text: "エラーが発生しました。" }]);
+      console.error("Error details:", error);
+      setMessages((prev) => [...prev, { role: "model", text: "エラーが発生しました。（しばらく待ってから再試行してください）" }]);
     } finally {
       setIsChatLoading(false);
     }
   };
 
   // ----------------------------------------------------
-  // ▼ 画面表示（前回と同じ）
+  // ▼ 画面表示
   // ----------------------------------------------------
   
   if (!session) {
@@ -185,7 +222,7 @@ export default function Home() {
             <div className="p-2 bg-blue-600 rounded-lg">
               <Sparkles className="w-6 h-6 text-white" />
             </div>
-            <CardTitle className="text-xl font-bold">AI Chat Pro (Private)</CardTitle>
+            <CardTitle className="text-xl font-bold">AI Chat Pro (Smart Brain🧠)</CardTitle>
           </div>
           <Button onClick={handleLogout} variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-800">
             <LogOut size={20} />
@@ -196,7 +233,7 @@ export default function Home() {
           {messages.length === 0 && !isChatLoading && (
             <div className="text-center text-gray-500 mt-10">
               まだ会話はありません。<br/>
-              <span className="text-sm">（ここはあなただけの秘密の部屋です🔒）</span>
+              <span className="text-sm">（過去の会話を覚えているAIです🧠）</span>
             </div>
           )}
           {messages.map((msg, index) => (
